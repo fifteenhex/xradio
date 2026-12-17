@@ -2382,14 +2382,21 @@ static bool wsm_handle_tx_data(struct xradio_vif *priv,
 
 	switch (priv->mode) {
 	case NL80211_IFTYPE_STATION:
-		if (unlikely(priv->bss_loss_status == XRADIO_BSS_LOSS_CHECKING && 
-			         priv->join_status     == XRADIO_JOIN_STATUS_STA) &&
-			         ieee80211_is_data(fctl)) {
+		if (unlikely(READ_ONCE(priv->bss_loss_status) ==
+			     XRADIO_BSS_LOSS_CHECKING) &&
+		    priv->join_status == XRADIO_JOIN_STATUS_STA &&
+		    ieee80211_is_data(fctl)) {
 			spin_lock(&priv->bss_loss_lock);
-			priv->bss_loss_confirm_id = wsm->packetID;
-			priv->bss_loss_status = XRADIO_BSS_LOSS_CONFIRMING;
+			if (priv->bss_loss_status == XRADIO_BSS_LOSS_CHECKING) {
+				priv->bss_loss_confirm_id = wsm->packetID;
+				priv->bss_loss_status = XRADIO_BSS_LOSS_CONFIRMING;
+				spin_unlock(&priv->bss_loss_lock);
+				break;
+			}
 			spin_unlock(&priv->bss_loss_lock);
-		} else if (unlikely((priv->join_status <= XRADIO_JOIN_STATUS_MONITOR) ||
+		}
+
+		if (unlikely((priv->join_status <= XRADIO_JOIN_STATUS_MONITOR) ||
 		           memcmp(frame->addr1, priv->join_bssid,sizeof(priv->join_bssid)))) {
 			if (ieee80211_is_auth(fctl))
 				action = doJoin;

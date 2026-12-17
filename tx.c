@@ -1114,12 +1114,13 @@ void xradio_tx_confirm_cb(struct xradio_common *hw_priv,
 		if (priv->association_mode.greenfieldMode)
 			ht_flags |= IEEE80211_TX_RC_GREEN_FIELD;
 
-		//bss loss confirm.
-		if (unlikely(priv->bss_loss_status == XRADIO_BSS_LOSS_CONFIRMING &&
-		    priv->bss_loss_confirm_id == arg->packetID)) {
+		if (unlikely(READ_ONCE(priv->bss_loss_status) ==
+			     XRADIO_BSS_LOSS_CONFIRMING)) {
 			spin_lock(&priv->bss_loss_lock);
-			priv->bss_loss_status = arg->status?
-			                        XRADIO_BSS_LOSS_CONFIRMED : XRADIO_BSS_LOSS_NONE;
+			if (priv->bss_loss_status == XRADIO_BSS_LOSS_CONFIRMING &&
+			    priv->bss_loss_confirm_id == arg->packetID)
+				priv->bss_loss_status = arg->status ?
+					XRADIO_BSS_LOSS_CONFIRMED : XRADIO_BSS_LOSS_NONE;
 			spin_unlock(&priv->bss_loss_lock);
 		}
 
