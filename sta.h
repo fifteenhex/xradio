@@ -138,6 +138,7 @@ void xradio_ba_timer(unsigned long arg);
 #endif
 const u8 *xradio_get_ie(u8 *start, size_t len, u8 ie);
 int xradio_vif_setup(struct xradio_vif *priv);
+int xradio_reset_vif(struct xradio_vif *priv);
 int xradio_setup_mac_pvif(struct xradio_vif *priv);
 void xradio_iterate_vifs(void *data, u8 *mac, struct ieee80211_vif *vif);
 void xradio_rem_chan_timeout(struct work_struct *work);

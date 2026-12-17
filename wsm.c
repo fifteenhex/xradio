@@ -315,8 +315,8 @@ struct wsm_mib {
 	size_t buf_size;
 };
 
-int wsm_read_mib(struct xradio_common *hw_priv, u16 mibId, void *_buf,
-			size_t buf_size, size_t arg_size)
+int wsm_read_mib_if(struct xradio_common *hw_priv, u16 mibId, void *_buf,
+		    size_t buf_size, size_t arg_size, int if_id)
 {
 	int ret;
 	struct wsm_buf *buf = &hw_priv->wsm_cmd_buf;
@@ -331,7 +331,7 @@ int wsm_read_mib(struct xradio_common *hw_priv, u16 mibId, void *_buf,
 	WSM_PUT16(buf, arg_size);
 	WSM_PUT(buf, _buf, arg_size);
 
-	ret = wsm_cmd_send(hw_priv, buf, &mib_buf, 0x0005, WSM_CMD_TIMEOUT, -1);
+	ret = wsm_cmd_send(hw_priv, buf, &mib_buf, 0x0005, WSM_CMD_TIMEOUT, if_id);
 	wsm_cmd_unlock(hw_priv);
 	return ret;
 
