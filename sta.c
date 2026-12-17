@@ -1236,9 +1236,10 @@ void xradio_connection_loss_work(struct work_struct *work)
 {
 	struct xradio_vif *priv =
 	  container_of(work, struct xradio_vif, connection_loss_work.work);
-	sta_printk(XRADIO_DBG_ERROR, "[CQM] if%d Reporting connection loss.\n", 
+
+	sta_printk(XRADIO_DBG_WARN, "[CQM] if%d Reporting beacon loss.\n",
 	           priv->if_id);
-	ieee80211_connection_loss(priv->vif);
+	ieee80211_beacon_loss(priv->vif);
 }
 
 void xradio_tx_failure_work(struct work_struct *work)
