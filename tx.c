@@ -1087,8 +1087,10 @@ void xradio_tx_confirm_cb(struct xradio_common *hw_priv,
 		}
 		spin_unlock_bh(&priv->ps_state_lock);
 		spin_unlock(&priv->vif_lock);
-	} else if (!WARN_ON(xradio_queue_get_skb(
-			queue, arg->packetID, &skb, &txpriv))) {
+	} else if (unlikely(xradio_queue_get_skb(queue, arg->packetID,
+						 &skb, &txpriv))) {
+		spin_unlock(&priv->vif_lock);
+	} else {
 		struct ieee80211_tx_info *tx = IEEE80211_SKB_CB(skb);
 		struct ieee80211_hdr *frame = (struct ieee80211_hdr *)&skb->data[txpriv->offset];
 		int tx_count = arg->ackFailures;

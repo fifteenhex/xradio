@@ -263,7 +263,13 @@ void xradio_remove_interface(struct ieee80211_hw *dev,
 	struct xradio_vif *tmp_priv;
 
 	wiphy_warn(dev->wiphy, "!!! vif_id=%d\n", priv->if_id);
+	/* TX holds vif_lock from the enabled check through queue_work(). */
+	spin_lock(&priv->vif_lock);
 	atomic_set(&priv->enabled, 0);
+	spin_unlock(&priv->vif_lock);
+
+	/* Finish join so it cannot arm join_timeout after the cancel below. */
+	flush_work(&priv->join_work);
 	down(&hw_priv->scan.lock);
 	if(priv->join_status == XRADIO_JOIN_STATUS_STA){
 		if (atomic_xchg(&priv->delayed_unjoin, 0)) {
@@ -274,6 +280,8 @@ void xradio_remove_interface(struct ieee80211_hw *dev,
 		wsm_lock_tx(hw_priv);
 		xradio_unjoin_work(&priv->unjoin_work);
 	}
+	cancel_delayed_work_sync(&priv->join_timeout);
+	cancel_delayed_work_sync(&priv->set_cts_work);
 	mutex_lock(&hw_priv->conf_mutex);
 	xradio_tx_queues_lock(hw_priv);
 	wsm_lock_tx(hw_priv);
@@ -325,8 +333,6 @@ void xradio_remove_interface(struct ieee80211_hw *dev,
 	cancel_delayed_work_sync(&priv->bss_loss_work);
 	cancel_delayed_work_sync(&priv->connection_loss_work);
 	cancel_delayed_work_sync(&priv->link_id_gc_work);
-	cancel_delayed_work_sync(&priv->join_timeout);
-	cancel_delayed_work_sync(&priv->set_cts_work);
 	cancel_delayed_work_sync(&priv->pending_offchanneltx_work);
 
 	del_timer_sync(&priv->mcast_timeout);
@@ -967,7 +973,6 @@ int xradio_remain_on_channel(struct ieee80211_hw *hw,
 			ieee80211_ready_on_channel(hw);
 		} else {
 			hw_priv->roc_if_id = -1;
-			up(&hw_priv->scan.lock);
 		}
 
 #ifdef ROC_DEBUG
@@ -981,6 +986,8 @@ int xradio_remain_on_channel(struct ieee80211_hw *hw,
 		if(!hw_priv->channel) {
 			hw_priv->channel = chan;
 		}
+		if (hw_priv->roc_if_id == -1)
+			up(&hw_priv->scan.lock);
 		mutex_unlock(&hw_priv->conf_mutex);
 	return ret;
 }
@@ -1550,19 +1557,8 @@ void xradio_join_work(struct work_struct *work)
 	wsm_unlock_tx(hw_priv);
 }
 
-void xradio_join_timeout(struct work_struct *work)
+static void xradio_unjoin_locked(struct xradio_vif *priv)
 {
-	struct xradio_vif *priv =
-		container_of(work, struct xradio_vif, join_timeout.work);
-	sta_printk(XRADIO_DBG_WARN, "[WSM] Issue unjoin command (TMO).\n");
-	wsm_lock_tx(priv->hw_priv);
-	xradio_unjoin_work(&priv->unjoin_work);
-}
-
-void xradio_unjoin_work(struct work_struct *work)
-{
-	struct xradio_vif *priv =
-		container_of(work, struct xradio_vif, unjoin_work);
 	struct xradio_common *hw_priv = xrwl_vifpriv_to_hwpriv(priv);
 	
 	struct wsm_reset reset = {
@@ -1572,7 +1568,8 @@ void xradio_unjoin_work(struct work_struct *work)
 	int i;
 	struct xradio_vif *tmp_priv;
 
-	//add by yangfh.
+	lockdep_assert_held(&hw_priv->conf_mutex);
+
 	hw_priv->connet_time[priv->if_id] = 0;
 #ifdef AP_HT_COMPAT_FIX
 	priv->ht_compat_det &= ~1;
@@ -1580,18 +1577,6 @@ void xradio_unjoin_work(struct work_struct *work)
 #endif
 
 	del_timer_sync(&hw_priv->ba_timer);
-	mutex_lock(&hw_priv->conf_mutex);
-	if (unlikely(atomic_read(&hw_priv->scan.in_progress))) {
-		if (atomic_xchg(&priv->delayed_unjoin, 1)) {
-			sta_printk(XRADIO_DBG_NIY, 
-				"%s: Delayed unjoin "
-				"is already scheduled.\n",
-				__func__);
-			wsm_unlock_tx(hw_priv);
-		}
-		mutex_unlock(&hw_priv->conf_mutex);
-		return;
-	}
 
 	if (priv->join_status &&
 			priv->join_status > XRADIO_JOIN_STATUS_STA) {
@@ -1648,6 +1633,53 @@ void xradio_unjoin_work(struct work_struct *work)
 		}
 		sta_printk(XRADIO_DBG_NIY, "Unjoin.\n");
 	}
+}
+
+void xradio_join_timeout(struct work_struct *work)
+{
+	struct xradio_vif *priv =
+		container_of(work, struct xradio_vif, join_timeout.work);
+	struct xradio_common *hw_priv = priv->hw_priv;
+
+	mutex_lock(&hw_priv->conf_mutex);
+	/* Association can cancel the timer after this worker starts. */
+	if (priv->join_status != XRADIO_JOIN_STATUS_STA || priv->setbssparams_done)
+		goto out;
+
+	/* Retry as a timeout, not an unconditional unjoin after the scan. */
+	if (atomic_read(&hw_priv->scan.in_progress)) {
+		queue_delayed_work(hw_priv->workqueue, &priv->join_timeout, HZ / 10);
+		goto out;
+	}
+
+	sta_printk(XRADIO_DBG_WARN, "[WSM] Issue unjoin command (TMO).\n");
+	wsm_lock_tx(hw_priv);
+	xradio_unjoin_locked(priv);
+	wsm_unlock_tx(hw_priv);
+out:
+	mutex_unlock(&hw_priv->conf_mutex);
+}
+
+void xradio_unjoin_work(struct work_struct *work)
+{
+	struct xradio_vif *priv =
+		container_of(work, struct xradio_vif, unjoin_work);
+	struct xradio_common *hw_priv = xrwl_vifpriv_to_hwpriv(priv);
+
+	mutex_lock(&hw_priv->conf_mutex);
+	if (unlikely(atomic_read(&hw_priv->scan.in_progress))) {
+		if (atomic_xchg(&priv->delayed_unjoin, 1)) {
+			sta_printk(XRADIO_DBG_NIY,
+				"%s: Delayed unjoin "
+				"is already scheduled.\n",
+				__func__);
+			wsm_unlock_tx(hw_priv);
+		}
+		mutex_unlock(&hw_priv->conf_mutex);
+		return;
+	}
+
+	xradio_unjoin_locked(priv);
 	mutex_unlock(&hw_priv->conf_mutex);
 	wsm_unlock_tx(hw_priv);
 }

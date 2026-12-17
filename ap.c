@@ -473,8 +473,9 @@ void xradio_bss_info_changed(struct ieee80211_hw *dev,
 				priv->join_dtim_period = info->dtim_period;
 			priv->beacon_int = info->beacon_int;
 
-			/* Associated: kill join timeout */
-			cancel_delayed_work_sync(&priv->join_timeout);
+			/* Associated: kill join timeout. Don't wait for it,
+			 * it takes conf_mutex. */
+			cancel_delayed_work(&priv->join_timeout);
 
 			rcu_read_lock();
 			if (info->bssid)
