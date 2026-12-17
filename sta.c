@@ -1361,6 +1361,31 @@ void xradio_offchannel_work(struct work_struct *work)
 	wsm_unlock_tx(hw_priv);
 }
 
+static bool xradio_join_ies(struct wsm_join *join, const struct cfg80211_bss *bss)
+{
+	const struct cfg80211_bss_ies *ies;
+	const struct element *ssid, *tim;
+	bool has_ssid;
+
+	rcu_read_lock();
+	ies = rcu_dereference(bss->ies);
+	ssid = cfg80211_find_elem(WLAN_EID_SSID, ies->data, ies->len);
+	has_ssid = !!ssid;
+	if (ssid) {
+		join->ssidLength = ssid->datalen;
+		if (WARN_ON(join->ssidLength > sizeof(join->ssid)))
+			join->ssidLength = sizeof(join->ssid);
+		memcpy(join->ssid, ssid->data, join->ssidLength);
+	}
+
+	tim = cfg80211_find_elem(WLAN_EID_TIM, ies->data, ies->len);
+	if (tim && tim->datalen >= 2 && tim->data[1] > 1)
+		join->dtimPeriod = tim->data[1];
+	rcu_read_unlock();
+
+	return has_ssid;
+}
+
 void xradio_join_work(struct work_struct *work)
 {
 	struct xradio_vif *priv =
@@ -1374,9 +1399,7 @@ void xradio_join_work(struct work_struct *work)
 	const struct ieee80211_hdr *frame;
 	const u8 *bssid;
 	struct cfg80211_bss *bss;
-	const u8 *ssidie;
-	const u8 *dtimie;
-	const struct ieee80211_tim_ie *tim = NULL;
+	bool has_ssid;
 	struct wsm_protected_mgmt_policy mgmt_policy;
 	//struct wsm_reset reset = {
 	//	.reset_statistics = true,
@@ -1413,14 +1436,6 @@ void xradio_join_work(struct work_struct *work)
 		wsm_unlock_tx(hw_priv);
 		return;
 	}
-	ssidie = cfg80211_find_ie(WLAN_EID_SSID,
-		bss->ies->data,
-		bss->ies->len);
-	dtimie = cfg80211_find_ie(WLAN_EID_TIM,
-		bss->ies->data,
-		bss->ies->len);
-	if (dtimie)
-		tim = (struct ieee80211_tim_ie *)&dtimie[2];
 
 	mutex_lock(&hw_priv->conf_mutex);
 	{
@@ -1453,10 +1468,10 @@ void xradio_join_work(struct work_struct *work)
 					bss->beacon_interval + 1);
 		}
 
-		if (tim && tim->dtim_period > 1) {
-			join.dtimPeriod = tim->dtim_period;
-			priv->join_dtim_period = tim->dtim_period;
-		}
+		has_ssid = xradio_join_ies(&join, bss);
+		if (join.dtimPeriod > 1)
+			priv->join_dtim_period = join.dtimPeriod;
+
 		priv->beacon_int = bss->beacon_interval;
 		sta_printk(XRADIO_DBG_NIY, "Join DTIM: %d, interval: %d\n",
 				join.dtimPeriod, priv->beacon_int);
@@ -1476,11 +1491,7 @@ void xradio_join_work(struct work_struct *work)
 		memcpy(&join.bssid[0], bssid, sizeof(join.bssid));
 		memcpy(&priv->join_bssid[0], bssid, sizeof(priv->join_bssid));
 
-		if (ssidie) {
-			join.ssidLength = ssidie[1];
-			if (WARN_ON(join.ssidLength > sizeof(join.ssid)))
-				join.ssidLength = sizeof(join.ssid);
-			memcpy(&join.ssid[0], &ssidie[2], join.ssidLength);
+		if (has_ssid) {
 			if(strstr(&join.ssid[0],"5.1.4"))
 				msleep(200);
 #ifdef ROAM_OFFLOAD
