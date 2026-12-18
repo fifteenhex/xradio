@@ -726,7 +726,9 @@ void xradio_scan_complete_cb(struct xradio_common *hw_priv,
 	}
 	*/  // should not involve status as a condition
 
-	if (cancel_delayed_work_sync(&hw_priv->scan.timeout) > 0) {
+	/* Called from BH. A running timeout owns completion and may be
+	 * waiting for BH to stop the scan, so don't wait for it. */
+	if (cancel_delayed_work(&hw_priv->scan.timeout) > 0) {
 		down(&hw_priv->scan.status_lock);
 		hw_priv->scan.status = 1;
 		up(&hw_priv->scan.status_lock);
