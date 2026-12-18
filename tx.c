@@ -1176,7 +1176,8 @@ void xradio_tx_confirm_cb(struct xradio_common *hw_priv,
 				//which table is specified by flag
 				txed_idx = xradio_get_rate_idx_2g(hw_idx);
 				if(unlikely(txed_idx < 0)) continue;
-				if(unlikely(success_idx == txed_idx)) {
+				/* Legacy and MCS indices overlap; compare firmware rates. */
+				if (success_idx >= 0 && hw_idx == arg->txedRate) {
 					retries++;
 					success_idx = -1;
 				}
