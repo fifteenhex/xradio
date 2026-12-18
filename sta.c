@@ -1070,6 +1070,17 @@ void xradio_free_event_queue(struct xradio_common *hw_priv)
 	__xradio_free_event_queue(&list);
 }
 
+static void xradio_cancel_bss_loss(struct xradio_vif *priv)
+{
+	priv->delayed_link_loss = 0;
+	spin_lock(&priv->bss_loss_lock);
+	priv->bss_loss_status = XRADIO_BSS_LOSS_NONE;
+	spin_unlock(&priv->bss_loss_lock);
+
+	cancel_delayed_work_sync(&priv->bss_loss_work);
+	cancel_delayed_work_sync(&priv->connection_loss_work);
+}
+
 void xradio_event_handler(struct work_struct *work)
 {
 	struct xradio_common *hw_priv =
@@ -1079,11 +1090,12 @@ void xradio_event_handler(struct work_struct *work)
 	LIST_HEAD(list);
 
 
+	/* Take events under conf_mutex so unjoin can purge them. */
+	mutex_lock(&hw_priv->conf_mutex);
 	spin_lock(&hw_priv->event_queue_lock);
 	list_splice_init(&hw_priv->event_queue, &list);
 	spin_unlock(&hw_priv->event_queue_lock);
 
-	mutex_lock(&hw_priv->conf_mutex);
 	list_for_each_entry(event, &list, link) {
 		priv = __xrwl_hwpriv_to_vifpriv(hw_priv, event->if_id);
 		if (!priv) {
@@ -1128,12 +1140,7 @@ void xradio_event_handler(struct work_struct *work)
 			case WSM_EVENT_BSS_REGAINED:
 			{
 				sta_printk(XRADIO_DBG_WARN, "[CQM] BSS regained.\n");
-				priv->delayed_link_loss = 0;
-				spin_lock(&priv->bss_loss_lock);
-				priv->bss_loss_status = XRADIO_BSS_LOSS_NONE;
-				spin_unlock(&priv->bss_loss_lock);
-				cancel_delayed_work_sync(&priv->bss_loss_work);
-				cancel_delayed_work_sync(&priv->connection_loss_work);
+				xradio_cancel_bss_loss(priv);
 				break;
 			}
 			case WSM_EVENT_RADAR_DETECTED:
@@ -1663,8 +1670,7 @@ void xradio_unjoin_work(struct work_struct *work)
 		priv->cipherType = 0;
 		WARN_ON(xradio_setup_mac_pvif(priv));
 		xradio_free_event_queue(hw_priv);
-		cancel_work_sync(&hw_priv->event_handler);
-		cancel_delayed_work_sync(&priv->connection_loss_work);
+		xradio_cancel_bss_loss(priv);
 		WARN_ON(wsm_set_block_ack_policy(hw_priv,
 			0, hw_priv->ba_tid_mask, priv->if_id));
 		priv->disable_beacon_filter = false;
