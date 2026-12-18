@@ -413,8 +413,15 @@ xradio_get_tx_rate(const struct xradio_common *hw_priv,
 inline static s8
 xradio_get_rate_idx_2g(u16 hw_value)
 {
-	if (hw_value < WSM_TRANSMIT_RATE_HT_6)
+	if (hw_value <= WSM_TRANSMIT_RATE_11)
 		return hw_value;
+
+	/* xradio_rates omits firmware IDs 4 and 5 (22 and 33 Mbps). */
+	if (hw_value < WSM_TRANSMIT_RATE_6)
+		return -1;
+	if (hw_value <= WSM_TRANSMIT_RATE_54)
+		return hw_value - 2;
+
 	if (hw_value <= WSM_TRANSMIT_RATE_HT_65)
 		return hw_value - WSM_TRANSMIT_RATE_HT_6;
 	return -1;
