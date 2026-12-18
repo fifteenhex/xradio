@@ -1344,10 +1344,7 @@ static int xradio_update_beaconing(struct xradio_vif *priv)
 {
 	struct ieee80211_bss_conf *conf = &priv->vif->bss_conf;
 	struct xradio_common *hw_priv = xrwl_vifpriv_to_hwpriv(priv);
-	struct wsm_reset reset = {
-		.link_id = 0,
-		.reset_statistics = true,
-	};
+
 	ap_printk(XRADIO_DBG_TRC,"%s\n", __FUNCTION__);
 
 	if (priv->mode == NL80211_IFTYPE_AP) {
@@ -1357,7 +1354,7 @@ static int xradio_update_beaconing(struct xradio_vif *priv)
 			ap_printk(XRADIO_DBG_WARN, "ap restarting!\n");
 			wsm_lock_tx(hw_priv);
 			if (priv->join_status != XRADIO_JOIN_STATUS_PASSIVE)
-				WARN_ON(wsm_reset(hw_priv, &reset, priv->if_id));
+				WARN_ON(xradio_reset_vif(priv));
 			priv->join_status = XRADIO_JOIN_STATUS_PASSIVE;
 			WARN_ON(xradio_start_ap(priv));
 			wsm_unlock_tx(hw_priv);

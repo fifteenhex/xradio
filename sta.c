@@ -250,14 +250,41 @@ int xradio_add_interface(struct ieee80211_hw *dev,
 	return ret;
 }
 
+static int xradio_update_stats(struct xradio_common *hw_priv, int if_id)
+{
+	struct ieee80211_low_level_stats *total = &hw_priv->stats;
+	struct wsm_counters_table counters = {};
+	int ret;
+
+	lockdep_assert_held(&hw_priv->conf_mutex);
+
+	ret = wsm_get_counters_table(hw_priv, &counters, if_id);
+	if (ret)
+		return ret;
+
+	/* Each read clears the VIF's ACK count and the global RTS/FCS counts. */
+	total->dot11ACKFailureCount += le32_to_cpu(counters.countAckFailures);
+	total->dot11RTSFailureCount += le32_to_cpu(counters.countRtsFailures);
+	total->dot11FCSErrorCount += le32_to_cpu(counters.countFcsErrors);
+	total->dot11RTSSuccessCount += le32_to_cpu(counters.countRtsSuccess);
+	return 0;
+}
+
+int xradio_reset_vif(struct xradio_vif *priv)
+{
+	struct xradio_common *hw_priv = xrwl_vifpriv_to_hwpriv(priv);
+	struct wsm_reset reset = { .reset_statistics = true };
+
+	/* Full resets clear the VIF's ACK count. Sample it best-effort. */
+	xradio_update_stats(hw_priv, priv->if_id);
+	return wsm_reset(hw_priv, &reset, priv->if_id);
+}
+
 void xradio_remove_interface(struct ieee80211_hw *dev,
 			     struct ieee80211_vif *vif)
 {
 	struct xradio_common *hw_priv = dev->priv;
 	struct xradio_vif *priv = xrwl_get_vif_from_ieee80211(vif);
-	struct wsm_reset reset = {
-		.reset_statistics = true,
-	};
 	int i;
 	bool is_htcapie = false;
 	struct xradio_vif *tmp_priv;
@@ -293,8 +320,7 @@ void xradio_remove_interface(struct ieee80211_hw *dev,
 		priv->aid0_bit_set = false;
 		priv->buffered_multicasts = false;
 		priv->pspoll_mask = 0;
-		reset.link_id = 0;
-		wsm_reset(hw_priv, &reset, priv->if_id);
+		xradio_reset_vif(priv);
 		WARN_ON(wsm_set_operational_mode(hw_priv, &defaultoperationalmode, priv->if_id));
 		xradio_for_each_vif(hw_priv, tmp_priv, i) {
 			if (!tmp_priv)
@@ -742,9 +768,21 @@ int xradio_get_stats(struct ieee80211_hw *dev,
 		     struct ieee80211_low_level_stats *stats)
 {
 	struct xradio_common *hw_priv = dev->priv;
+	int if_id, ret = 0;
 
-	memcpy(stats, &hw_priv->stats, sizeof(*stats));
-	return 0;
+	mutex_lock(&hw_priv->conf_mutex);
+	for (if_id = 0; if_id < XRWL_MAX_VIFS; if_id++) {
+		if (!(hw_priv->if_id_slot & BIT(if_id)))
+			continue;
+
+		ret = xradio_update_stats(hw_priv, if_id);
+		if (ret)
+			break;
+	}
+	*stats = hw_priv->stats;
+	mutex_unlock(&hw_priv->conf_mutex);
+
+	return ret;
 }
 
 /*
@@ -1564,10 +1602,6 @@ void xradio_unjoin_work(struct work_struct *work)
 	struct xradio_vif *priv =
 		container_of(work, struct xradio_vif, unjoin_work);
 	struct xradio_common *hw_priv = xrwl_vifpriv_to_hwpriv(priv);
-	
-	struct wsm_reset reset = {
-		.reset_statistics = true,
-	};
 	bool is_htcapie = false;
 	int i;
 	struct xradio_vif *tmp_priv;
@@ -1609,7 +1643,7 @@ void xradio_unjoin_work(struct work_struct *work)
 		/* Unjoin is a reset. */
 		wsm_flush_tx(hw_priv);
 		WARN_ON(wsm_keep_alive_period(hw_priv, 0, priv->if_id));
-		WARN_ON(wsm_reset(hw_priv, &reset, priv->if_id));
+		WARN_ON(xradio_reset_vif(priv));
 		WARN_ON(wsm_set_operational_mode(hw_priv, &defaultoperationalmode, priv->if_id));
 		WARN_ON(wsm_set_output_power(hw_priv,
 			hw_priv->output_power * 10, priv->if_id));

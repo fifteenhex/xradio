@@ -720,8 +720,14 @@ int wsm_reset(struct xradio_common *hw_priv, const struct wsm_reset *arg,
 void wsm_query_work(struct work_struct *work);
 
 /* 3.5 */
-int wsm_read_mib(struct xradio_common *hw_priv, u16 mibId, void *buf,
-		 size_t buf_size, size_t arg_size);
+int wsm_read_mib_if(struct xradio_common *hw_priv, u16 mibId, void *buf,
+		    size_t buf_size, size_t arg_size, int if_id);
+
+static inline int wsm_read_mib(struct xradio_common *hw_priv, u16 mibId,
+			       void *buf, size_t buf_size, size_t arg_size)
+{
+	return wsm_read_mib_if(hw_priv, mibId, buf, buf_size, arg_size, -1);
+}
 
 /* 3.7 */
 int wsm_write_mib(struct xradio_common *hw_priv, u16 mibId, void *buf,
@@ -1702,11 +1708,12 @@ struct wsm_tala_para {
     u32 para;
     u32 thresh;
 };
+
 static inline int wsm_get_counters_table(struct xradio_common *hw_priv,
-					 struct wsm_counters_table *arg)
+					 struct wsm_counters_table *arg, int if_id)
 {
-	return wsm_read_mib(hw_priv, WSM_MIB_ID_COUNTERS_TABLE,
-			arg, sizeof(*arg), 0);
+	return wsm_read_mib_if(hw_priv, WSM_MIB_ID_COUNTERS_TABLE,
+			       arg, sizeof(*arg), 0, if_id);
 }
 
 static inline int wsm_get_ampducounters_table(struct xradio_common *hw_priv,
