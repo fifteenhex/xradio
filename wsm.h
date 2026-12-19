@@ -729,6 +729,9 @@ static inline int wsm_read_mib(struct xradio_common *hw_priv, u16 mibId,
 	return wsm_read_mib_if(hw_priv, mibId, buf, buf_size, arg_size, -1);
 }
 
+/* Firmware memory read (peek), WSM cmd 0x0000. Debug only; see wsm.c. */
+int wsm_fw_read(struct xradio_common *hw_priv, u32 addr, void *dst, u16 len);
+
 /* 3.7 */
 int wsm_write_mib(struct xradio_common *hw_priv, u16 mibId, void *buf,
 		  size_t buf_size, int if_id);
@@ -1277,10 +1280,6 @@ int wsm_beacon_transmit(struct xradio_common *hw_priv,
 			const struct wsm_beacon_transmit *arg,
 			int if_id);
 #endif
-
-int wsm_start_find(struct xradio_common *hw_priv, int if_id);
-
-int wsm_stop_find(struct xradio_common *hw_priv, int if_id);
 
 struct wsm_suspend_resume {
 	/* See 3.52 */
